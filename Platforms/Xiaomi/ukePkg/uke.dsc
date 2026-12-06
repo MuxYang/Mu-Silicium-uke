@@ -92,3 +92,4 @@
 
 [Components]
   ukePkg/Drivers/UkeUsbHostDxe/UkeUsbHostDxe.inf
+  ukePkg/Drivers/UkeSlotGuardDxe/UkeSlotGuardDxe.inf
