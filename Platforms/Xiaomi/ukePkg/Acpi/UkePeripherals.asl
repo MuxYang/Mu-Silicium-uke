@@ -732,5 +732,33 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
                 }
             })
         }
+
+        //
+        // Qualcomm SM7675 Iris v3 VPU (vpu30_2v) + VIDEO_CC
+        // VPU MMIO (0x0AA00000, 960 KiB) + VIDEO_CC (0x0AAF0000, 64 KiB) + GIC_SPI 174 (GSIV 0xCE)
+        //
+        Device (VID0)
+        {
+            Name (_HID, "QCOM0733")
+            Name (_CID, "UKEV0001")
+            Name (_UID, Zero)
+            Name (_CCA, One)
+            Name (_S0W, 0x03)
+
+            Method (_STA, 0, NotSerialized)
+            {
+                Return (0x0F)
+            }
+
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x0AA00000, 0x000F0000)
+                Memory32Fixed (ReadWrite, 0x0AAF0000, 0x00010000)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, ,, )
+                {
+                    0x000000CE
+                }
+            })
+        }
 }
 }
