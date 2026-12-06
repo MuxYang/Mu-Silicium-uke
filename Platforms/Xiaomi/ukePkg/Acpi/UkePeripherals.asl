@@ -702,5 +702,35 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
                         "\_SB.GIO0", 0, ResourceConsumer) { 160 }
             })
         }
+
+        //
+        // Qualcomm Adreno 732 GPU (SM7675 / Cliffs) for WDDM 2.7 KMD
+        // KGSL MMIO + GMU Core + GPUCC + KGSL-SMMU + GIC_SPI 300 (GSIV 0x14C)
+        //
+        Device (GPU0)
+        {
+            Name (_HID, "QCOM0732")
+            Name (_CID, "UKE0732")
+            Name (_UID, Zero)
+            Name (_CCA, Zero)
+            Name (_S0W, 0x03)
+
+            Method (_STA, 0, NotSerialized)
+            {
+                Return (0x0F)
+            }
+
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x03D00000, 0x00040000)
+                Memory32Fixed (ReadWrite, 0x03D6A000, 0x00016000)
+                Memory32Fixed (ReadWrite, 0x03D90000, 0x0000A000)
+                Memory32Fixed (ReadWrite, 0x03DA0000, 0x00040000)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, ,, )
+                {
+                    0x0000014C
+                }
+            })
+        }
 }
 }
