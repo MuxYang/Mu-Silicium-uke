@@ -747,6 +747,10 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
                 {
                     0x0000014C
                 }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, ,, )
+                {
+                    0x00000073
+                }
             })
         }
 
