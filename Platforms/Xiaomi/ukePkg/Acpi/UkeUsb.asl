@@ -8,6 +8,9 @@
 //   - pwr_event IRQ: GIC_SPI 0x82 level-high -> GSI 0x82 + 32 = 0xA2 (162)
 //   - DMA          : _CCA = 0 (required by Windows URS/USBXHCI PrepareHardware; _CCA = 1 triggers 0xC000000D)
 // Self-contained SSDT (no external \_SB.PSUB or \_SB.CCST dependencies).
+// Preserve the inbox role contract. URS0 owns MMIO, USB0 (D0 wake) and
+// UFN0 (D3 wake) each have just DWC3 IRQ 0 at GSIV 0xA5. PDC PHY wake
+// lines belong to \_SB.USBP (UKEU0001) in UkePeripherals.asl.
 // Physical note: External Type-C 5V VBUS depends on UEFI PMIC/GLINK VBUS enablement or powered hub.
 //
 DefinitionBlock ("UkeUsb.aml", "SSDT", 2, "XIAOMI", "UKEUSB", 1)
@@ -210,7 +213,7 @@ DefinitionBlock ("UkeUsb.aml", "SSDT", 2, "XIAOMI", "UKEUSB", 1)
                             {
                                 // Post-HCRST DWC3 quirk & QSCRATCH IRQ mask restore (called by USBXHCI)
                                 Store (0x00000000, GRXT)
-                                Store (Or (And (GCTL, 0xFFFFCFFF), 0x00001060), GCTL)
+                                Store (Or (And (GCTL, 0xFFFFCFFF), 0x00001005), GCTL)
                                 Store (And (GU2P, 0xFFFFFEBF), GU2P)
                                 Store (Or (GU3P, 0x08000400), GU3P)
                                 Store (0x00000000, QIMK)
