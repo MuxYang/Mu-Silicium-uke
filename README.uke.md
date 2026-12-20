@@ -23,6 +23,7 @@ Fork of [Project-Silicium/Mu-Silicium](https://github.com/Project-Silicium/Mu-Si
   - `Basecore-uke.patch` for `Mu_Basecore` (`microsoft/mu_basecore`)
   - `Basecore-diag-reset-halt.patch` (optional debug halt patch; not applied by default)
   - `apply_uke_patches.sh`: applies submodule patches and builds `.aml` tables via `iasl` + `gen_pptt.py`
+  - `patch_qcom_charger_cfg.py`: raises the off-mode boot voltage thresholds in the locally extracted `Binaries/uke/RawFiles/QcomChargerCfg.cfg` to 4800 mV (invoked automatically by `build_uefi.py -d uke`)
 
 ## Proprietary Binaries Strictly Excluded
 
@@ -45,7 +46,7 @@ bash Resources/UkePatches/apply_uke_patches.sh
 #    - Binaries/uke/
 #    - Resources/DTBs/uke.dtb
 
-# 3. Build UEFI image
+# 3. Build UEFI image (automatically patches local QcomChargerCfg.cfg for off-mode charging)
 python3 build_uefi.py -d uke -r DEBUG
 ```
 
@@ -89,4 +90,5 @@ See [Windows ACPI device wake and power policy](https://learn.microsoft.com/en-u
 
 - **许可证边界**：主框架沿用上游 `BSD-2-Clause`（见 [LICENSE](LICENSE)），`ukePkg` / ACPI / DXE / 子模块补丁采用与 EDK II / Project Mu 一致的 `BSD-2-Clause-Patent`。
 - **不含专有二进制**：本仓库严格不分发高通/小米专有 DXE（`Binaries/uke/`）及原厂 `Resources/DTBs/uke.dtb`，请按上方步骤从自有设备固件提取后本地编译。
+- **关机充电**：`build_uefi.py -d uke` 会通过 `Resources/UkePatches/patch_qcom_charger_cfg.py` 自动将本地提取的 `Binaries/uke/RawFiles/QcomChargerCfg.cfg` 启动电压阈值调整为 4800 mV，用于关机充电界面。
 - **配套仓库**：内核驱动见 [MuxYang/uke-woa-repository](https://github.com/MuxYang/uke-woa-repository)（MIT），用户态工具见 [MuxYang/uke-woa-tools](https://github.com/MuxYang/uke-woa-tools)（MIT）。

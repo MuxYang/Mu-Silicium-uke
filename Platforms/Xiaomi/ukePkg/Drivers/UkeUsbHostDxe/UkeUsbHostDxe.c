@@ -1840,6 +1840,15 @@ RegisterExitBootServicesEvent (
   }
 }
 
+STATIC EFI_GUID  mUkeOffModeHandlerGuid = {
+  0xd3b5e7a1, 0x4c92, 0x4f88, { 0xb6, 0x2d, 0x9a, 0x11, 0x7e, 0x45, 0xc0, 0x3f }
+};
+
+typedef struct {
+  UINT64    Revision;
+  VOID      (EFIAPI *RunOffMode) (VOID);
+} UKE_OFFMODE_HANDLER_PROTOCOL;
+
 STATIC
 VOID
 EFIAPI
@@ -1860,6 +1869,14 @@ OnReadyToBoot (
   EnsureAdspPilLoaded (TRUE);
   (VOID)ReenforceUsbHost (TRUE, TRUE);
   RegisterExitBootServicesEvent (TRUE);
+
+  {
+    UKE_OFFMODE_HANDLER_PROTOCOL  *OffModeHandler = NULL;
+    if (!EFI_ERROR (gBS->LocateProtocol (&mUkeOffModeHandlerGuid, NULL, (VOID **)&OffModeHandler)) &&
+        (OffModeHandler != NULL) && (OffModeHandler->RunOffMode != NULL)) {
+      OffModeHandler->RunOffMode ();
+    }
+  }
 }
 
 STATIC
@@ -1880,6 +1897,32 @@ OnProtocolNotify (
   }
 }
 
+STATIC EFI_GUID  mUkeAdspPilProtocolGuid = {
+  0x9e3f1c2a, 0x6d7b, 0x4f10, { 0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0xf6, 0x07, 0x18 }
+};
+STATIC EFI_HANDLE  mUkeAdspPilHandle = NULL;
+
+typedef struct {
+  UINT64    Revision;
+  VOID      (EFIAPI *EnsureAdspLoaded) (VOID);
+} UKE_ADSP_PIL_PROTOCOL;
+
+STATIC
+VOID
+EFIAPI
+UkeAdspPilLoaderEnsure (
+  VOID
+  )
+{
+  EnsurePogoPowerRails (TRUE);
+  EnsureAdspPilLoaded (TRUE);
+}
+
+STATIC UKE_ADSP_PIL_PROTOCOL  mUkeAdspPilProtocol = {
+  1U,
+  UkeAdspPilLoaderEnsure
+};
+
 EFI_STATUS
 EFIAPI
 UkeUsbHostEntryPoint (
@@ -1893,6 +1936,12 @@ UkeUsbHostEntryPoint (
   (VOID)SystemTable;
 
   EnsurePogoPowerRails (TRUE);
+  (VOID)gBS->InstallProtocolInterface (
+           &mUkeAdspPilHandle,
+           &mUkeAdspPilProtocolGuid,
+           EFI_NATIVE_INTERFACE,
+           &mUkeAdspPilProtocol
+           );
   Status = ReenforceUsbHost (TRUE, TRUE);
   if (Status == EFI_NOT_READY) {
     Status = gBS->CreateEvent (
