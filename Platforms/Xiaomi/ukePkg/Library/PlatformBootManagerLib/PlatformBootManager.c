@@ -15,6 +15,7 @@
 
 #include <Uefi.h>
 #include <Library/BaseLib.h>
+#include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DeviceBootManagerLib.h>
 #include <Library/PrintLib.h>
@@ -22,9 +23,11 @@
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <Protocol/EFIChargerEx.h>
 #include <Protocol/GraphicsOutput.h>
+#include <Protocol/LoadedImage.h>
 #include <Protocol/SimpleTextOut.h>
 #include <UkeAdspPilProtocol.h>
 #include "UkeGlyphs.h"
+#include "UkeSha256.h"
 
 STATIC EFI_GUID  mUkeChargerExGuid = {
   0x6EDC8A6D, 0x2663, 0x43CD, { 0x90, 0xFF, 0x46, 0x21, 0xFF, 0xD1, 0x0D, 0xF5 }
@@ -41,11 +44,20 @@ STATIC EFI_GUID  mUkeSpmiGuid = {
 STATIC EFI_GUID  mUkeQcomI2cGuid = {
   0xb27ae8b1, 0x3e10, 0x4d07, { 0xab, 0x5c, 0xeb, 0x9a, 0x6d, 0xc6, 0xfa, 0x8f }
 };
+STATIC EFI_GUID  mUkeSimpleTextOutGuid = {
+  0x387477c2, 0x69c7, 0x11d2, { 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b }
+};
+STATIC EFI_GUID  mUkeLoadedImageGuid = {
+  0x5b1b31a1, 0x9562, 0x11d2, { 0x8e, 0x3f, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b }
+};
 STATIC EFI_GUID  mUkeAdspPilProtocolGuid = UKE_ADSP_PIL_PROTOCOL_GUID;
 STATIC EFI_GUID  mUkeOffModeStatusGuid = {
   0x4b8f2c1a, 0x9d3e, 0x4f70, { 0x8a, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77 }
 };
 STATIC BOOLEAN  mUkeAdspPilCalled = FALSE;
+STATIC BOOLEAN  mUkeDebugPatched = FALSE;
+STATIC CHAR8    mUkeDebugInfo[128] = "";
+STATIC UINTN    mUkeDebugRelocCount = 0U;
 
 /* Volatile runtime status (never NVRAM) for field diagnostics and validation. */
 STATIC
@@ -61,6 +73,254 @@ UkeOffModePublishStatus (
           AsciiStrLen (Text),
           (VOID *)Text
           );
+}
+
+/* ---------------- strictly validated debug-output silencing ---------------- */
+
+typedef struct {
+  UINT64  Reserved0;
+  UINT64  Reserved1;
+  UINTN   (EFIAPI *Write) (IN CHAR8 *Buffer, IN UINTN Length);
+} UKE_QCOM_DEBUG_IFACE;
+
+STATIC UINTN
+EFIAPI
+UkeNullQcomDebugWrite (
+  IN CHAR8  *Buffer,
+  IN UINTN  Length
+  )
+{
+  (VOID)Buffer;
+  (VOID)Length;
+  return 0U;
+}
+
+STATIC UKE_QCOM_DEBUG_IFACE  mUkeNullQcomDebugIface = {
+  0U, 0U, UkeNullQcomDebugWrite
+};
+
+/* SHA-256 of the exact user-extracted stock images this port was validated on. */
+STATIC CONST UINT8  mUkeChargerExSha256[32] = {
+  0x8e, 0xc6, 0x5d, 0x7f, 0xe2, 0x1e, 0x5b, 0x9b,
+  0x07, 0xac, 0x34, 0x76, 0x4a, 0xe9, 0x36, 0x19,
+  0xa6, 0xec, 0x2a, 0xc5, 0xf6, 0xd9, 0x2b, 0x6a,
+  0x05, 0xe2, 0x8f, 0x00, 0x53, 0xcd, 0x59, 0x63
+};
+STATIC CONST UINT8  mUkeQcomChargerSha256[32] = {
+  0x86, 0xdd, 0x96, 0xa4, 0x39, 0x43, 0x92, 0x9b,
+  0x66, 0x69, 0xf1, 0x7d, 0x42, 0x1b, 0x15, 0xe0,
+  0x69, 0x91, 0x9b, 0xfd, 0x69, 0xba, 0x2c, 0xa1,
+  0xd0, 0x35, 0x1e, 0x78, 0x0f, 0xa4, 0x4d, 0x72
+};
+
+/*
+ * Return a copy of the loaded PE image with base relocations reversed, so its
+ * SHA-256 can be compared with the whitelist of the original firmware file.
+ * Returns NULL for malformed or unexpected images; callers then leave the
+ * image untouched.
+ */
+STATIC
+UINT8 *
+UkeNormalizePeImage (
+  IN EFI_LOADED_IMAGE_PROTOCOL  *LoadedImage,
+  OUT UINTN                     *TextOffset,
+  OUT UINTN                     *TextSize
+  )
+{
+  EFI_STATUS  Status;
+  UINT8       *Copy;
+  UINTN       Size;
+  UINTN       PeOff;
+  UINT8       *Opt;
+  UINT16      OptSize;
+  UINT32      RelocRva;
+  UINT32      RelocSize;
+  UINTN       Pos;
+  UINTN       RelocEnd;
+  UINT32      PageRva;
+  UINT32      BlockSize;
+  UINT32      SizeOfHeaders;
+  UINTN       EntryPos;
+  UINT16      Entry;
+  UINTN       Addr;
+
+  if ((LoadedImage == NULL) || (LoadedImage->ImageBase == NULL) ||
+      (LoadedImage->ImageSize < 0x100U) || (LoadedImage->ImageSize > 0x400000U)) {
+    return NULL;
+  }
+  Size = (UINTN)LoadedImage->ImageSize;
+  Status = gBS->AllocatePool (EfiBootServicesData, Size, (VOID **)&Copy);
+  if (EFI_ERROR (Status) || (Copy == NULL)) {
+    return NULL;
+  }
+  CopyMem (Copy, LoadedImage->ImageBase, Size);
+
+  PeOff = (UINTN)*(UINT32 *)(Copy + 0x3c);
+  if ((PeOff + 24U) > Size) {
+    goto Fail;
+  }
+  if ((Copy[PeOff] != 'P') || (Copy[PeOff + 1U] != 'E') ||
+      (Copy[PeOff + 2U] != 0U) || (Copy[PeOff + 3U] != 0U)) {
+    goto Fail;
+  }
+  OptSize = *(UINT16 *)(Copy + PeOff + 20U);
+  if (OptSize < 160U) {
+    goto Fail;
+  }
+  Opt = Copy + PeOff + 24U;
+  if (*(UINT16 *)Opt != 0x20bU) {
+    goto Fail;
+  }
+  // Only the two exact whitelisted images are candidates; their .text ranges
+  // are fixed by the validated file layout.
+  if (Size == 0xa000U) {
+    *TextOffset = 0x1000U;
+    *TextSize = 0x7000U;
+  } else if (Size == 0x1f000U) {
+    *TextOffset = 0x1000U;
+    *TextSize = 0x1b000U;
+  } else {
+    goto Fail;
+  }
+  SizeOfHeaders = *(UINT32 *)(Opt + 60U);
+  if ((SizeOfHeaders == 0U) || (SizeOfHeaders > Size)) {
+    goto Fail;
+  }
+  RelocRva = *(UINT32 *)(Opt + 112U + 5U * 8U);
+  RelocSize = *(UINT32 *)(Opt + 112U + 5U * 8U + 4U);
+  if ((RelocSize == 0U) || (RelocRva >= Size) || (RelocSize > (Size - RelocRva))) {
+    goto Fail;
+  }
+  // The DXE core only copies sections into the loaded image, not the PE headers.
+  // Zero the header range so the runtime digest matches the whitelist digest
+  // computed over the original file with the same range cleared.
+  SetMem (Copy, SizeOfHeaders, 0U);
+  RelocEnd = (UINTN)RelocRva + RelocSize;
+  if (Size == 0xa000U) {
+    mUkeDebugRelocCount = 0U;
+  }
+  Pos = RelocRva;
+  while ((Pos + 8U) <= RelocEnd) {
+    PageRva = *(UINT32 *)(Copy + Pos);
+    BlockSize = *(UINT32 *)(Copy + Pos + 4U);
+    if ((BlockSize < 8U) || (BlockSize > (RelocEnd - Pos))) {
+      break;
+    }
+    for (EntryPos = Pos + 8U; (EntryPos + 2U) <= (Pos + BlockSize); EntryPos += 2U) {
+      Entry = *(UINT16 *)(Copy + EntryPos);
+      if ((Entry >> 12) == 10U) { /* IMAGE_REL_BASED_DIR64 */
+        Addr = (UINTN)PageRva + (Entry & 0xfffU);
+        if ((Addr + 8U) <= Size) {
+          // The DXE loader only modifies the relocation target fields.  Zero
+          // them instead of trying to reconstruct the unrelocated value, so
+          // the digest is independent of where the image was loaded.
+          *(UINT64 *)(Copy + Addr) = 0U;
+          if (Size == 0xa000U) {
+            mUkeDebugRelocCount++;
+          }
+        }
+      }
+    }
+    Pos += BlockSize;
+  }
+  return Copy;
+
+Fail:
+  gBS->FreePool (Copy);
+  return NULL;
+}
+
+STATIC
+BOOLEAN
+UkeDisableChargerDebug (
+  VOID
+  )
+{
+  EFI_STATUS                 Status;
+  EFI_HANDLE                 *Handles = NULL;
+  UINTN                      Count = 0U;
+  UINTN                      Index;
+  EFI_LOADED_IMAGE_PROTOCOL  *LoadedImage;
+  UINT8                      *Normalized;
+  UINTN                      Size;
+  UINTN                      TextOffset;
+  UINTN                      TextSize;
+  UKE_SHA256_CTX             Ctx;
+  UINT8                      Digest[32];
+  BOOLEAN                    PatchedEx = FALSE;
+  BOOLEAN                    PatchedQcom = FALSE;
+
+  mUkeDebugInfo[0] = '\0';
+  Status = gBS->LocateHandleBuffer (ByProtocol, &mUkeLoadedImageGuid, NULL, &Count, &Handles);
+  if (EFI_ERROR (Status) || (Handles == NULL)) {
+    return FALSE;
+  }
+  for (Index = 0U; Index < Count; Index++) {
+    LoadedImage = NULL;
+    if (EFI_ERROR (gBS->HandleProtocol (Handles[Index], &mUkeLoadedImageGuid, (VOID **)&LoadedImage)) ||
+        (LoadedImage == NULL) || (LoadedImage->ImageBase == NULL)) {
+      continue;
+    }
+    Size = (UINTN)LoadedImage->ImageSize;
+    Normalized = UkeNormalizePeImage (LoadedImage, &TextOffset, &TextSize);
+    if (Normalized == NULL) {
+      continue;
+    }
+    UkeSha256Init (&Ctx);
+    // Hash only the executable section: the live .data section contains
+    // driver state (for example the cached debug interface pointer) that is
+    // modified after loading and therefore cannot match the file digest.
+    UkeSha256Update (&Ctx, Normalized + TextOffset, TextSize);
+    UkeSha256Final (&Ctx, Digest);
+    gBS->FreePool (Normalized);
+    if (mUkeDebugInfo[0] == '\0') {
+      AsciiSPrint (
+        mUkeDebugInfo,
+        sizeof (mUkeDebugInfo),
+        "f sz=%x tsz=%x n=%u h=%02x%02x%02x%02x%02x%02x%02x%02x",
+        (UINTN)Size, (UINTN)TextSize, mUkeDebugRelocCount,
+        (UINTN)Digest[0], (UINTN)Digest[1], (UINTN)Digest[2], (UINTN)Digest[3],
+        (UINTN)Digest[4], (UINTN)Digest[5], (UINTN)Digest[6], (UINTN)Digest[7]
+        );
+    }
+    if (TextSize == 0x7000U) {
+      AsciiSPrint (
+        mUkeDebugInfo,
+        sizeof (mUkeDebugInfo),
+        "ex sz=%x tsz=%x n=%u h=%02x%02x%02x%02x%02x%02x%02x%02x",
+        (UINTN)Size, (UINTN)TextSize, mUkeDebugRelocCount,
+        (UINTN)Digest[0], (UINTN)Digest[1], (UINTN)Digest[2], (UINTN)Digest[3],
+        (UINTN)Digest[4], (UINTN)Digest[5], (UINTN)Digest[6], (UINTN)Digest[7]
+        );
+    }
+
+    if (!PatchedEx && (CompareMem (Digest, mUkeChargerExSha256, sizeof (Digest)) == 0)) {
+      if (Size > (0x87b0U + sizeof (VOID *))) {
+        *(VOID **)((UINT8 *)LoadedImage->ImageBase + 0x87b0U) = (VOID *)&mUkeNullQcomDebugIface;
+        PatchedEx = TRUE;
+      }
+    } else if (!PatchedQcom && (CompareMem (Digest, mUkeQcomChargerSha256, sizeof (Digest)) == 0)) {
+      if (Size > (0x1d3c8U + sizeof (VOID *))) {
+        *(VOID **)((UINT8 *)LoadedImage->ImageBase + 0x1d3c8U) = (VOID *)&mUkeNullQcomDebugIface;
+        PatchedQcom = TRUE;
+      }
+    }
+    if (PatchedEx && PatchedQcom) {
+      break;
+    }
+  }
+  gBS->FreePool (Handles);
+  if (mUkeDebugInfo[0] == '\0') {
+    AsciiSPrint (mUkeDebugInfo, sizeof (mUkeDebugInfo), "none count=%u", (UINTN)Count);
+  }
+  (VOID)gRT->SetVariable (
+          L"UkeOffModeDebug",
+          &mUkeOffModeStatusGuid,
+          EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
+          AsciiStrLen (mUkeDebugInfo),
+          (VOID *)mUkeDebugInfo
+          );
+  return PatchedEx;
 }
 
 /* QcomCharger action values (reverse engineered from QcomChargerDxeLA.efi). */
@@ -255,6 +515,9 @@ STATIC EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  mUkeNullTextOut = {
 STATIC EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *mUkeSavedConOut = NULL;
 STATIC EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *mUkeSavedStdErr = NULL;
 
+STATIC VOID  UkePatchTextOutInstances   (VOID);
+STATIC VOID  UkeRestoreTextOutInstances (VOID);
+
 STATIC
 VOID
 UkeConsoleSilence (
@@ -269,6 +532,10 @@ UkeConsoleSilence (
   }
   gST->ConOut = &mUkeNullTextOut;
   gST->StdErr = &mUkeNullTextOut;
+  // ChargerExDxe caches a console instance and prints through it directly, so
+  // swapping gST->ConOut alone is not enough.  Patch the instances for the
+  // duration of the charging loop; UkeConsoleRestore() always restores them.
+  UkePatchTextOutInstances ();
 }
 
 STATIC
@@ -277,6 +544,7 @@ UkeConsoleRestore (
   VOID
   )
 {
+  UkeRestoreTextOutInstances ();
   if (mUkeSavedConOut != NULL) {
     gST->ConOut = mUkeSavedConOut;
   }
@@ -285,6 +553,94 @@ UkeConsoleRestore (
   }
   mUkeSavedConOut = NULL;
   mUkeSavedStdErr = NULL;
+}
+
+/* ---------------- silence every text-output protocol instance ---------------- */
+
+typedef struct {
+  EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *Proto;
+  EFI_TEXT_STRING                  OutputString;
+  EFI_TEXT_TEST_STRING             TestString;
+  EFI_TEXT_CLEAR_SCREEN            ClearScreen;
+  EFI_TEXT_SET_ATTRIBUTE           SetAttribute;
+} UKE_PATCHED_TEXTOUT;
+
+STATIC UKE_PATCHED_TEXTOUT  mUkePatchedTextOut[16];
+STATIC UINTN                mUkePatchedTextOutCount = 0U;
+
+STATIC
+VOID
+UkePatchOneTextOut (
+  IN EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *Out
+  )
+{
+  UINTN  j;
+
+  if ((Out == NULL) || (mUkePatchedTextOutCount >= 16U)) {
+    return;
+  }
+  for (j = 0U; j < mUkePatchedTextOutCount; j++) {
+    if (mUkePatchedTextOut[j].Proto == Out) {
+      return;
+    }
+  }
+  mUkePatchedTextOut[j].Proto        = Out;
+  mUkePatchedTextOut[j].OutputString = Out->OutputString;
+  mUkePatchedTextOut[j].TestString   = Out->TestString;
+  mUkePatchedTextOut[j].ClearScreen  = Out->ClearScreen;
+  mUkePatchedTextOut[j].SetAttribute = Out->SetAttribute;
+  Out->OutputString = UkeNullTextOutputString;
+  Out->TestString   = UkeNullTextTestString;
+  Out->ClearScreen  = UkeNullTextClearScreen;
+  Out->SetAttribute = UkeNullTextSetAttribute;
+  mUkePatchedTextOutCount++;
+}
+
+STATIC
+VOID
+UkePatchTextOutInstances (
+  VOID
+  )
+{
+  EFI_STATUS                       Status;
+  EFI_HANDLE                       *Handles = NULL;
+  UINTN                            Count = 0U;
+  UINTN                            i;
+  EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *Out;
+
+  if (mUkePatchedTextOutCount != 0U) {
+    return;
+  }
+  Status = gBS->LocateHandleBuffer (ByProtocol, &mUkeSimpleTextOutGuid, NULL, &Count, &Handles);
+  if (!EFI_ERROR (Status) && (Handles != NULL)) {
+    for (i = 0U; (i < Count) && (mUkePatchedTextOutCount < 16U); i++) {
+      Out = NULL;
+      if (EFI_ERROR (gBS->HandleProtocol (Handles[i], &mUkeSimpleTextOutGuid, (VOID **)&Out)) || (Out == NULL)) {
+        continue;
+      }
+      UkePatchOneTextOut (Out);
+    }
+    gBS->FreePool (Handles);
+  }
+  UkePatchOneTextOut (mUkeSavedConOut);
+  UkePatchOneTextOut (mUkeSavedStdErr);
+}
+
+STATIC
+VOID
+UkeRestoreTextOutInstances (
+  VOID
+  )
+{
+  UINTN  i;
+
+  for (i = 0U; i < mUkePatchedTextOutCount; i++) {
+    mUkePatchedTextOut[i].Proto->OutputString = mUkePatchedTextOut[i].OutputString;
+    mUkePatchedTextOut[i].Proto->TestString   = mUkePatchedTextOut[i].TestString;
+    mUkePatchedTextOut[i].Proto->ClearScreen  = mUkePatchedTextOut[i].ClearScreen;
+    mUkePatchedTextOut[i].Proto->SetAttribute = mUkePatchedTextOut[i].SetAttribute;
+  }
+  mUkePatchedTextOutCount = 0U;
 }
 
 
@@ -807,7 +1163,11 @@ UkeOffModeDrawUi (
   Green = UkeColor (80U, 230U, 120U);
   Gray = UkeColor (150U, 165U, 185U);
 
-  UkeGopFill (0U, 0U, mUkeFbWidth, mUkeFbHeight, Bg);
+  // Clear the full background only for the first frame / after wake.  Later
+  // refreshes repaint every element in place so the screen never flashes.
+  if (!mUkeUiCacheValid) {
+    UkeGopFill (0U, 0U, mUkeFbWidth, mUkeFbHeight, Bg);
+  }
   UkeGopFill (0U, 0U, mUkeFbWidth, 12U, Cyan);
 
   Y = (mUkeFbHeight * 76U) / 2136U;
@@ -815,7 +1175,7 @@ UkeOffModeDrawUi (
 
   Y = (mUkeFbHeight * 300U) / 2136U;
   if (SocPending) {
-    UkeGopDrawCentered (L"电量 估算中", Y, 3U, Yellow);
+    UkeGopDrawCenteredOverwrite (L"电量 估算中", Y, 3U, Yellow, Bg);
     UkeOffModeDrawBar (0U);
   } else {
     if (SocApprox) {
@@ -823,7 +1183,7 @@ UkeOffModeDrawUi (
     } else {
       UnicodeSPrint (Line, sizeof (Line), L"电量 %3d%%", (INTN)Soc);
     }
-    UkeGopDrawCentered (Line, Y, 3U, Yellow);
+    UkeGopDrawCenteredOverwrite (Line, Y, 3U, Yellow, Bg);
     UkeOffModeDrawBar (Soc);
   }
 
@@ -833,15 +1193,15 @@ UkeOffModeDrawUi (
     Step = 100U;
   }
   UnicodeSPrint (Line, sizeof (Line), L"电压 %4d mV", (INTN)VoltageMv);
-  UkeGopDrawCentered (Line, Y, 2U, White);
+  UkeGopDrawCenteredOverwrite (Line, Y, 2U, White, Bg);
   Y += Step;
   UnicodeSPrint (Line, sizeof (Line), L"电流 %4d mA", (INTN)ChargeMa);
-  UkeGopDrawCentered (Line, Y, 2U, White);
+  UkeGopDrawCenteredOverwrite (Line, Y, 2U, White, Bg);
   Y += Step;
   UnicodeSPrint (Line, sizeof (Line), L"温度 %2d C", (INTN)TempC);
-  UkeGopDrawCentered (Line, Y, 2U, White);
+  UkeGopDrawCenteredOverwrite (Line, Y, 2U, White, Bg);
   Y += Step;
-  UkeGopDrawCentered (FastCharge ? L"快速充电中" : L"正在充电中", Y, 2U, Green);
+  UkeGopDrawCenteredOverwrite (FastCharge ? L"快速充电中" : L"正在充电中", Y, 2U, Green, Bg);
 
   Y = (mUkeFbHeight * 1372U) / 2136U;
   UkeGopFill ((mUkeFbWidth * 14U) / 100U, Y, (mUkeFbWidth * 72U) / 100U, 5U, UkeColor (45U, 80U, 120U));
@@ -1078,6 +1438,7 @@ UkeOffModeChargeLoop (
   UINT32                      LastStatusAction = 0xFFFFFFFFU;
   CHAR8                       Msg[160];
 
+  mUkeDebugPatched = UkeDisableChargerDebug ();
   UkeConsoleSilence ();
   Black = UkeColor (0U, 0U, 0U);
   (VOID)UkeGopInit ();
@@ -1335,7 +1696,10 @@ UkeOffModeChargeLoop (
         }
 
         if (ScreenOn) {
-          if (!UiDrawn) {
+          // Repaint the complete screen on every refresh.  Incremental line
+          // updates can leave static elements missing if the charger stack
+          // touches the framebuffer, and full repaint keeps the UI consistent.
+          if (!UiDrawn || ((Tick % 50U) == 0U)) {
             UkeOffModeDrawUi (Soc, SocApprox, SocPending, ChargeMa, VoltageMv, TempC, FastCharge);
             UiDrawn = TRUE;
           } else {
@@ -1356,8 +1720,8 @@ UkeOffModeChargeLoop (
   if (ExitToBoot) {
     Action = UKE_CHARGER_ACTION_INVALID;
     (VOID)QcomCharger->GetChargingAction (&Action, &Bat, 1U);
-    AsciiSPrint (Msg, sizeof (Msg), "exit adsp=%u last_action=%u last_v=%d last_i=%d last_t=%d exit_action=%u exit_v=%d exit_i=%d exit_t=%d",
-                 (UINTN)mUkeAdspPilCalled, (UINTN)LastStatusAction,
+    AsciiSPrint (Msg, sizeof (Msg), "exit adsp=%u dbg=%u last_action=%u last_v=%d last_i=%d last_t=%d exit_action=%u exit_v=%d exit_i=%d exit_t=%d",
+                 (UINTN)mUkeAdspPilCalled, (UINTN)mUkeDebugPatched, (UINTN)LastStatusAction,
                  (INTN)VoltageMv, (INTN)ChargeMa, (INTN)TempC,
                  (UINTN)Action, (INTN)Bat.BatteryVoltageMv,
                  (INTN)Bat.ChargeCurrentMa, (INTN)Bat.BatteryTemperatureC);

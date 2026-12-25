@@ -53,9 +53,9 @@ python3 build_uefi.py -d uke -r DEBUG
 
 ## Off-mode charging
 
-The uke-only `DeviceBootManagerLib` (`Platforms/Xiaomi/ukePkg/Library/PlatformBootManagerLib/`) enters the charging UI from `DeviceBootManagerAfterConsole()` at `TPL_APPLICATION`, after calling the ADSP PIL loader protocol exported by `UkeUsbHostDxe`. It waits on a 20 ms timer event instead of busy-stalling, checks the charger initialize result and shutdown/thermal/reset actions, restores the console and closes the KTZ8866 I2C handles before handing off to Windows, and leaves no NVRAM or ESP log behind. Charger debug output is disabled through `PrintChargerAppDbgMsg = FALSE` in the generated config; no proprietary DXE image is patched in memory.
+The uke-only `DeviceBootManagerLib` (`Platforms/Xiaomi/ukePkg/Library/PlatformBootManagerLib/`) enters the charging UI from `DeviceBootManagerAfterConsole()` at `TPL_APPLICATION`, after calling the ADSP PIL loader protocol exported by `UkeUsbHostDxe`. It waits on a 20 ms timer event instead of busy-stalling, checks the charger initialize result and shutdown/thermal/reset actions, restores the console and closes the KTZ8866 I2C handles before handing off to Windows, and leaves no NVRAM or ESP log behind. Charger debug output is disabled through `PrintChargerAppDbgMsg = FALSE` for QcomChargerDxe. ChargerExDxe prints through a direct debug interface that this config cannot suppress, so its interface pointer (and QcomChargerDxe's) is redirected only after an exact SHA-256 whitelist check of the loaded `.text` section; any other ROM version is left untouched.
 
-For diagnostics, a volatile runtime UEFI variable `UkeOffModeStatus` (GUID `4B8F2C1A-9D3E-4F70-8A11-223344556677`) records the latest charging state and exit telemetry. It is not written to NVRAM.
+For diagnostics, volatile runtime UEFI variables `UkeOffModeStatus` and `UkeOffModeDebug` (GUID `4B8F2C1A-9D3E-4F70-8A11-223344556677`) record the latest charging state, exit telemetry and whitelist verification result. They are not written to NVRAM.
 
 ## Modern Standby bring-up
 

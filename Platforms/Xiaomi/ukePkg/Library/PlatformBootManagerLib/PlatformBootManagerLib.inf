@@ -15,6 +15,8 @@
 [Sources]
   PlatformBootManager.c
   UkeGlyphs.h
+  UkeSha256.c
+  UkeSha256.h
 
 [Packages]
   MdePkg/MdePkg.dec
@@ -25,6 +27,7 @@
 
 [LibraryClasses]
   BaseLib
+  BaseMemoryLib
   DebugLib
   PrintLib
   UefiBootServicesTableLib
