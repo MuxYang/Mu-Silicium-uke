@@ -17,9 +17,7 @@
 
 [LibraryClasses]
   DebugLib
-  PrintLib
   UefiBootServicesTableLib
-  UefiRuntimeServicesTableLib
 
 [Guids]
   gUsbControllerInitGuid

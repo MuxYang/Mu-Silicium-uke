@@ -219,7 +219,7 @@ def patch_device_local_config (device: str) -> bool:
         if patch_script.is_file ():
             result = subprocess.run ([sys.executable, str (patch_script)], check=False)
             if result.returncode != 0:
-                logger.error ("Failed to Patch uke QcomChargerCfg.cfg!")
+                logger.error ("Failed to generate uke off-mode QcomChargerCfg.cfg!")
                 return False
     return True
 
