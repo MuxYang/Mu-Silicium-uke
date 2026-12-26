@@ -12,6 +12,7 @@ Fork of [Project-Silicium/Mu-Silicium](https://github.com/Project-Silicium/Mu-Si
 - `Platforms/Xiaomi/ukePkg/`:
   - `uke.dsc`, `uke.fdf`, `uke.dec`, `DeviceBuild.py`, `Include/{APRIORI,DXE,ACPI,RAW}.inc`
   - `Library/ConfigurationMapLib/`, `Library/MemoryMapLib/` (SM7675 DDR & no-map carveouts)
+  - `Library/PlatformBootManagerLib/`: uke-only off-mode charging UI and controls (overrides the shared `DeviceBootManagerLib` in `uke.dsc`)
   - `Drivers/UkeUsbHostDxe/`: clean-room USB Type-C Host bring-up & Pogo power DXE (`ldob22`/`ldob23`, USB PHY/eUSB2 repeater rails, apps_smmu SID `0x40`, QMP PHY init)
   - `Acpi/` contains the Pad 7 DSDT, peripheral and CPPC SSDTs, and `gen_pptt.py` for the ACPI 6.4 processor and cache topology.
 - `Resources/Configs/uke.toml`: Android boot image v4 / UEFI FD config (`0xD6500000`, 3 MiB)
@@ -23,6 +24,7 @@ Fork of [Project-Silicium/Mu-Silicium](https://github.com/Project-Silicium/Mu-Si
   - `Basecore-uke.patch` for `Mu_Basecore` (`microsoft/mu_basecore`)
   - `Basecore-diag-reset-halt.patch` (optional debug halt patch; not applied by default)
   - `apply_uke_patches.sh`: applies submodule patches and builds `.aml` tables via `iasl` + `gen_pptt.py`
+  - `patch_qcom_charger_cfg.py`: generates `Platforms/Xiaomi/ukePkg/Generated/QcomChargerCfg.cfg` from the user-extracted `Binaries/uke/RawFiles/QcomChargerCfg.cfg` (sets `PrintChargerAppDbgMsg = FALSE` and raises the boot-to-HLOS thresholds to 4800 mV; the original file and `SWFlashMinBattVoltageMv` are left untouched; invoked automatically by `build_uefi.py -d uke`)
 
 ## Proprietary Binaries Strictly Excluded
 
@@ -45,9 +47,15 @@ bash Resources/UkePatches/apply_uke_patches.sh
 #    - Binaries/uke/
 #    - Resources/DTBs/uke.dtb
 
-# 3. Build UEFI image
+# 3. Build UEFI image (generates the off-mode charging config copy automatically)
 python3 build_uefi.py -d uke -r DEBUG
 ```
+
+## Off-mode charging
+
+The uke-only `DeviceBootManagerLib` (`Platforms/Xiaomi/ukePkg/Library/PlatformBootManagerLib/`) enters the charging UI from `DeviceBootManagerAfterConsole()` at `TPL_APPLICATION`, after calling the ADSP PIL loader protocol exported by `UkeUsbHostDxe`. It waits on a 20 ms timer event instead of busy-stalling, checks the charger initialize result and shutdown/thermal/reset actions, restores the console and closes the KTZ8866 I2C handles before handing off to Windows, and leaves no NVRAM or ESP log behind. Charger debug output is disabled through `PrintChargerAppDbgMsg = FALSE` for QcomChargerDxe. ChargerExDxe prints through a direct debug interface that this config cannot suppress, so its interface pointer (and QcomChargerDxe's) is redirected only after an exact SHA-256 whitelist check of the loaded `.text` section; any other ROM version is left untouched.
+
+For diagnostics, volatile runtime UEFI variables `UkeOffModeStatus` and `UkeOffModeDebug` (GUID `4B8F2C1A-9D3E-4F70-8A11-223344556677`) record the latest charging state, exit telemetry and whitelist verification result. They are not written to NVRAM.
 
 ## Modern Standby bring-up
 
@@ -89,4 +97,5 @@ See [Windows ACPI device wake and power policy](https://learn.microsoft.com/en-u
 
 - **许可证边界**：主框架沿用上游 `BSD-2-Clause`（见 [LICENSE](LICENSE)），`ukePkg` / ACPI / DXE / 子模块补丁采用与 EDK II / Project Mu 一致的 `BSD-2-Clause-Patent`。
 - **不含专有二进制**：本仓库严格不分发高通/小米专有 DXE（`Binaries/uke/`）及原厂 `Resources/DTBs/uke.dtb`，请按上方步骤从自有设备固件提取后本地编译。
+- **关机充电**：`build_uefi.py -d uke` 会调用 `Resources/UkePatches/patch_qcom_charger_cfg.py`，从本地提取的 `Binaries/uke/RawFiles/QcomChargerCfg.cfg` 生成 `Platforms/Xiaomi/ukePkg/Generated/QcomChargerCfg.cfg`（关闭充电调试输出、将启动阈值调整为 4800 mV，不修改原文件，也不修改 `SWFlashMinBattVoltageMv`）。
 - **配套仓库**：内核驱动见 [MuxYang/uke-woa-repository](https://github.com/MuxYang/uke-woa-repository)（MIT），用户态工具见 [MuxYang/uke-woa-tools](https://github.com/MuxYang/uke-woa-tools)（MIT）。

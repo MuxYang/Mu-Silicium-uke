@@ -27,6 +27,8 @@
 #include <Protocol/EFIClock.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/SimpleFileSystem.h>
+#include <Protocol/EFIChargerEx.h>
+#include <UkeAdspPilProtocol.h>
 
 /* --- DWC3 / xHCI --- */
 #define DWC3_BASE_ADDR               0x0A600000U
@@ -1840,6 +1842,28 @@ RegisterExitBootServicesEvent (
   }
 }
 
+STATIC EFI_GUID  mUkeChargerExGuid = {
+  0x6EDC8A6D, 0x2663, 0x43CD, { 0x90, 0xFF, 0x46, 0x21, 0xFF, 0xD1, 0x0D, 0xF5 }
+};
+
+STATIC
+BOOLEAN
+UkeIsOffModeCharging (
+  VOID
+  )
+{
+  EFI_STATUS                Status;
+  EFI_CHARGER_EX_PROTOCOL   *Charger = NULL;
+  BOOLEAN                   OffMode = FALSE;
+
+  Status = gBS->LocateProtocol (&mUkeChargerExGuid, NULL, (VOID **)&Charger);
+  if (EFI_ERROR (Status) || (Charger == NULL) || (Charger->IsOffModeCharging == NULL)) {
+    return FALSE;
+  }
+  Status = Charger->IsOffModeCharging (&OffMode);
+  return (!EFI_ERROR (Status) && OffMode);
+}
+
 STATIC
 VOID
 EFIAPI
@@ -1880,6 +1904,24 @@ OnProtocolNotify (
   }
 }
 
+STATIC EFI_HANDLE  mUkeAdspPilHandle = NULL;
+STATIC EFI_GUID    mUkeAdspPilProtocolGuid = UKE_ADSP_PIL_PROTOCOL_GUID;
+
+STATIC
+VOID
+EFIAPI
+UkeAdspPilLoaderEnsure (
+  VOID
+  )
+{
+  EnsureAdspPilLoaded (TRUE);
+}
+
+STATIC UKE_ADSP_PIL_PROTOCOL  mUkeAdspPilProtocol = {
+  1U,
+  UkeAdspPilLoaderEnsure
+};
+
 EFI_STATUS
 EFIAPI
 UkeUsbHostEntryPoint (
@@ -1892,22 +1934,30 @@ UkeUsbHostEntryPoint (
   (VOID)ImageHandle;
   (VOID)SystemTable;
 
-  EnsurePogoPowerRails (TRUE);
-  Status = ReenforceUsbHost (TRUE, TRUE);
-  if (Status == EFI_NOT_READY) {
-    Status = gBS->CreateEvent (
-                    EVT_NOTIFY_SIGNAL,
-                    TPL_CALLBACK,
-                    OnProtocolNotify,
-                    NULL,
-                    &mProtocolNotifyEvent
-                    );
-    if (!EFI_ERROR (Status)) {
-      (VOID)gBS->RegisterProtocolNotify (
-                   &mQcomUsbConfigProtocolGuid,
-                   mProtocolNotifyEvent,
-                   &mProtocolNotifyReg
-                   );
+  (VOID)gBS->InstallProtocolInterface (
+           &mUkeAdspPilHandle,
+           &mUkeAdspPilProtocolGuid,
+           EFI_NATIVE_INTERFACE,
+           &mUkeAdspPilProtocol
+           );
+  if (!UkeIsOffModeCharging ()) {
+    EnsurePogoPowerRails (TRUE);
+    Status = ReenforceUsbHost (TRUE, TRUE);
+    if (Status == EFI_NOT_READY) {
+      Status = gBS->CreateEvent (
+                      EVT_NOTIFY_SIGNAL,
+                      TPL_CALLBACK,
+                      OnProtocolNotify,
+                      NULL,
+                      &mProtocolNotifyEvent
+                      );
+      if (!EFI_ERROR (Status)) {
+        (VOID)gBS->RegisterProtocolNotify (
+                     &mQcomUsbConfigProtocolGuid,
+                     mProtocolNotifyEvent,
+                     &mProtocolNotifyReg
+                     );
+      }
     }
   }
 

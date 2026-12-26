@@ -82,6 +82,11 @@
 
 [LibraryClasses]
   #
+  # BDS / off-mode charging UI (uke-only; overrides QcomPkg's shared stub)
+  #
+  DeviceBootManagerLib|ukePkg/Library/PlatformBootManagerLib/PlatformBootManagerLib.inf
+
+  #
   # Memory Libraries
   #
   MemoryMapLib|ukePkg/Library/MemoryMapLib/MemoryMapLib.inf

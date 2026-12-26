@@ -1,0 +1,8 @@
+[Defines]
+  DEC_SPECIFICATION              = 0x00010005
+  PACKAGE_NAME                   = UkePkg
+  PACKAGE_GUID                   = 8A4259A8-F7EB-4D0F-9F12-70784D12B1C2
+  PACKAGE_VERSION                = 0.1
+
+[Includes]
+  Include

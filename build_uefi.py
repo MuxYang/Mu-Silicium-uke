@@ -213,6 +213,16 @@ def prepare_uefi_environment (script_path: Path, build_mode: str, update: bool) 
 
     return True
 
+def patch_device_local_config (device: str) -> bool:
+    if device == "uke":
+        patch_script = Path ("Resources/UkePatches/patch_qcom_charger_cfg.py")
+        if patch_script.is_file ():
+            result = subprocess.run ([sys.executable, str (patch_script)], check=False)
+            if result.returncode != 0:
+                logger.error ("Failed to generate uke off-mode QcomChargerCfg.cfg!")
+                return False
+    return True
+
 def compile_uefi (ctx: BuildContext, fd_config: dict, script_path: Path) -> bool:
     # Get FD Details
     fd_base   = hex (fd_config.get ("base"))
@@ -505,6 +515,10 @@ def main ():
     for patch_name in ["Auth-Service.patch", "Boot-Manager.patch", "Timer.patch", "Usb-Bus.patch"]:
         if not handle_git_patch (MU_BASECORE_PATH, patch_name, False):
             sys.exit (1)
+
+    # Patch locally extracted device configuration
+    if not patch_device_local_config (ctx.device):
+        sys.exit (1)
 
     # Compile Device UEFI
     if not compile_uefi (ctx, fd_config, device_script_path):

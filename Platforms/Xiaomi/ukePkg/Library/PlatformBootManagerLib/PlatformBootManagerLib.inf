@@ -1,0 +1,34 @@
+## @file
+#  UKE (Xiaomi Pad 7) DeviceBootManagerLib: off-mode charging UI.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = UkePlatformBootManagerLib
+  FILE_GUID                      = 2D7B4E1A-6C3F-4A92-9B8E-5F1C2D3E4A6B
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = DeviceBootManagerLib|DXE_DRIVER
+
+[Sources]
+  PlatformBootManager.c
+  UkeGlyphs.h
+  UkeSha256.c
+  UkeSha256.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  MsCorePkg/MsCorePkg.dec
+  QcomPkg/QcomPkg.dec
+  ukePkg/uke.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  PrintLib
+  UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
