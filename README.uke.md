@@ -18,6 +18,7 @@ Fork of [Project-Silicium/Mu-Silicium](https://github.com/Project-Silicium/Mu-Si
 - `Resources/Configs/uke.toml`: Android boot image v4 / UEFI FD config (`0xD6500000`, 3 MiB)
 - Core `Mu-Silicium` updates:
   - `SmBiosTableDxe/TableDefinitions.h`: SMBIOS Type 3 Detachable chassis (`0x20`) and Type 4 processor status (`0x41`, `2800 MHz` fallback)
+  - `Silicon/Qualcomm/QcomPkg/Library/SmBiosTableLib/SmBiosTable.c`: the uke-only `PcdSmBiosMaxDdrSpeed` setting reports the highest enabled DDR speed in SMBIOS Type 17 `ConfiguredMemoryClockSpeed` instead of the boot-time snapshot; live frequency is still managed dynamically by the Windows DDR governor
   - `PlatformBootManager.c`, `BootManager.c`, `MsBootOptionsLib.c`, `RamManager.c`
 - `Resources/UkePatches/`:
   - `Common-Mu-uke.patch` + `UkeUfsSnapshot.{c,h}` for `Common/Mu` (`microsoft/mu_plus`)

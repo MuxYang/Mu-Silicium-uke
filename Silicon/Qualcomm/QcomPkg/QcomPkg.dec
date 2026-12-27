@@ -105,6 +105,7 @@
   # Memory
   #
   gQcomPkgTokenSpaceGuid.PcdFaultyDdrProtocol|FALSE|BOOLEAN|0x0000C100
+  gQcomPkgTokenSpaceGuid.PcdSmBiosMaxDdrSpeed|FALSE|BOOLEAN|0x0000C101
 
   #
   # Storage

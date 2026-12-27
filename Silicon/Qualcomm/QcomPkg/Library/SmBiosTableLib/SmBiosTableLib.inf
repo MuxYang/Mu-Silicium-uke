@@ -28,6 +28,7 @@
 [FixedPcd]
   gArmPlatformTokenSpaceGuid.PcdClusterCount
   gQcomPkgTokenSpaceGuid.PcdFaultyDdrProtocol
+  gQcomPkgTokenSpaceGuid.PcdSmBiosMaxDdrSpeed
 
 [Protocols]
   gEfiClockProtocolGuid
