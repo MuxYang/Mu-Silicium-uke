@@ -61,6 +61,11 @@
   gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemRetailModel|"uke"
   gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemRetailSku|"Pad_7_uke"
   gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemBoardModel|"Pad 7"
+  #
+  # Windows manages DDR frequency dynamically after boot; publish the highest
+  # enabled DDR speed in SMBIOS Type 17 instead of the boot-time snapshot.
+  #
+  gQcomPkgTokenSpaceGuid.PcdSmBiosMaxDdrSpeed|TRUE
 
   #
   # Simple Frame Buffer

@@ -61,6 +61,16 @@ PlatformUpdateSmBiosType17 (IN OUT EFI_SMBIOS_TYPE17 *Type17)
   if (EFI_ERROR (Status)) {
     DEBUG ((EFI_D_ERROR, "%a: Failed to get DDR Speeds! Status = %r\n", __FUNCTION__, Status));
   } else {
+    //
+    // SMBIOS is built once at boot and cannot follow runtime DDR frequency
+    // changes made by an OS driver. Platforms that manage DDR frequency
+    // dynamically can publish the maximum enabled speed as the configured
+    // speed instead of the lower boot-time snapshot.
+    //
+    if (FixedPcdGetBool (PcdSmBiosMaxDdrSpeed)) {
+      CurrentSpeed = MaxSpeed;
+    }
+
     // Check Max Speed
     if (MaxSpeed < 0xFFFF) {
       // Update Max Memory Speed
